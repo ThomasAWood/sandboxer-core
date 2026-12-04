@@ -1269,7 +1269,7 @@ app that has not been built yet answers with a page saying which command to run.
 allows reuse of verified production output in `/var/cache/sandboxer/static-builds`, backed by
 `sandboxer-static-cache`. The served directory stays in the sandbox's private `www` volume.
 The key binds source file contents (including untracked files), the build definition and
-environment, managed dependency identity, Node version and architecture, and Git HEAD/branch/refs
+environment, managed dependency identity, Node version, architecture and build umask, and Git HEAD/branch/refs
 (including tags).
 Only artifact hashes are stored as metadata; environment values are not logged. The current
 frontend's output directory, Git internals and managed dependency trees are excluded from source
@@ -1277,7 +1277,8 @@ hashing. Other frontends' outputs remain inputs when included in the declared so
 
 CLI and API static reloads enter the same container build helper as direct builds. Each reload
 sends the current service definitions and environment mapping over stdin; a private temporary plan
-overlays those fields on the boot plan without rewriting it. Runtime database and dependency
+overlays those fields on the boot plan without rewriting it. Temporary files are private; the
+project build retains the caller's original umask. Runtime database and dependency
 locations remain the boot plan's. Cache keys include plan contents, never the temporary filename.
 An older image without this reload protocol may use the legacy path for uncached apps. A requested
 cached build instead fails with an explicit image-upgrade instruction; it must never claim cache

@@ -62,7 +62,7 @@ function key(label) {
     if (resolved !== workspace && !resolved.startsWith(workspace + path.sep)) throw new Error('input outside workspace');
     hash.update(input + '\0' + digestTree(resolved, excluded, true));
   }
-  hash.update(JSON.stringify({ versions: process.versions, arch: process.arch, platform: process.platform }));
+  hash.update(JSON.stringify({ versions: process.versions, arch: process.arch, platform: process.platform, umask: process.umask() }));
   for (const [name, value] of Object.entries(process.env).sort(([a], [b]) => a.localeCompare(b))) {
     if (['_', 'PWD', 'OLDPWD', 'SHLVL', 'SANDBOXER_FORCE_BUILD', 'SANDBOXER_STATIC_CACHE', 'SANDBOXER_PLAN'].includes(name)) continue;
     hash.update(name + '\0' + value + '\0');

@@ -1,6 +1,6 @@
 // Exercises public reload() with a real disposable Docker sandbox, not a direct
 // helper invocation: current config, placeholders/environment, cache reuse,
-// producer-output invalidation, built manifest and failure/temporary-plan cleanup.
+// producer-output invalidation, caller build permissions, built manifest and cleanup.
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -35,7 +35,7 @@ it.skipIf(!image)("reuses static builds through reload() and refreshes declared 
   const app = {
     label: "app", package: "app", out: "build-out", cache: true,
     cache_inputs: ["app", "producer/dist"], cache_git: false,
-    build: 'printf x >> /tmp/build-count; mkdir -p {out}; printf "%s|{name}|" "$GREETING" > {out}/index.html; cat ../producer/dist/input.txt >> {out}/index.html',
+    build: 'umask > /tmp/build-umask; : > /tmp/build-mode; printf x >> /tmp/build-count; mkdir -p {out}; printf "%s|{name}|" "$GREETING" > {out}/index.html; cat ../producer/dist/input.txt >> {out}/index.html',
   };
   const config = (greeting: string, overrides = {}) => resolveConfig({
     project, sandboxer: ">=0.1.0", access: { apps: "private" }, database: { driver: "none" },
@@ -62,12 +62,21 @@ it.skipIf(!image)("reuses static builds through reload() and refreshes declared 
   const build = (greeting = 'fresh "quoted" value', overrides = {}) => reload(project, slug, {
     kind: "frontend", target: "app", docker, config: config(greeting, overrides),
   });
+  // Inspect Linux-native permissions: macOS bind mounts can synthesize modes.
+  const callerUmask = (await docker.exec(container, ["sh", "-c", "umask"])).stdout.trim();
+  const expectedMode = (0o666 & ~Number.parseInt(callerUmask, 8)).toString(8);
+  const assertBuildPermissions = async () => {
+    expect((await docker.exec(container, ["cat", "/tmp/build-umask"])).stdout.trim()).toBe(callerUmask);
+    expect((await docker.exec(container, ["stat", "-c", "%a", "/tmp/build-mode"])).stdout.trim()).toBe(expectedMode);
+  };
   const first = await build();
   expect(first.failed, first.output).toEqual([]);
   expect(first.output).toContain("cache miss");
+  await assertBuildPermissions();
   const second = await build();
   expect(second.failed, second.output).toEqual([]);
   expect(second.output).toContain("reused app from cache");
+  await assertBuildPermissions();
   expect((await docker.exec(container, ["cat", "/tmp/build-count"])).stdout).toBe("x");
   expect(await readFile(join(www, "app/index.html"), "utf8")).toBe('fresh "quoted" value|app|asset-one');
   expect(JSON.parse(await readFile(join(www, ".built.json"), "utf8"))).toHaveProperty("app");
