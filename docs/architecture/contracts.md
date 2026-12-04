@@ -1586,6 +1586,14 @@ recipe version, MySQL version and architecture. Artifacts live under
 synthetic SQL, never a running database or application credentials. Publication
 follows clean server shutdown and is serialized per key.
 
+Stored objects keep their original default definer: `seed_loader@localhost` is
+retained as an account locked against login, with privileges only on the seeded
+schema and no application credentials. The builder rejects foreign or dangling
+definers before publication, and runtime app users cannot claim the reserved
+`seed_loader` name. Views, routines, triggers and events must remain executable
+after cloning and restart. Recipe format 3 invalidates older synthetic artifacts
+that removed the definer account; an old key is refused rather than reused.
+
 Each new sandbox receives an integrity-checked private copy in its own data
 volume, with fresh server identity and runtime app accounts. Copy-on-write is
 allowed; hard links are not. Existing initialized volumes are preserved. The
@@ -1599,7 +1607,10 @@ requires a MySQL `seed_from.file` or `seed_from.local` and cannot accompany
 `prepared_baseline`. The original source/access rules still apply. The runtime
 mounts `sandboxer-mysql-baselines` at `/opt/sandboxer/local-mysql-baselines`, keyed
 by input bytes, database name, engine version, architecture and the local-dump
-recipe. This machine-local cache may hold private source data and is never an
+recipe. Local format 4 replaces format 2 and rejects its keys on direct clone.
+The locked schema-scoped definer and reserved app username also apply here;
+foreign-definer dumps fall back visibly to ordinary restore without rewriting
+stored objects. This machine-local cache may hold private source data and is never an
 image artifact. A serialized first import publishes only after clean shutdown;
 every writable database is a verified independent copy with fresh runtime accounts.
 Container-owned provisioning also applies to this mode, including a fallback to

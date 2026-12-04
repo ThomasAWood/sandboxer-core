@@ -13,8 +13,8 @@ baseline_descriptor() {
   version=${BASH_REMATCH[1]}
   arch=$(uname -m)
   jq -cnS --arg db "$database" --arg sql "$sql_sha" --arg version "$version" --arg arch "$arch" --arg mode "$mode" \
-    '{format:1,database:$db,input_sha256:$sql,mysql_version:$version,architecture:$arch} +
-     (if $mode == "local-dump" then {format:2,mode:$mode} else {} end)'
+    '{format:3,database:$db,input_sha256:$sql,mysql_version:$version,architecture:$arch} +
+     (if $mode == "local-dump" then {format:4,mode:$mode} else {} end)'
 }
 
 baseline_digest() { sha256sum | cut -d ' ' -f 1; }

@@ -52,7 +52,7 @@ prepared_accounts() {
   # while a volume survives; apply them to both socket and loopback accounts.
   local user="$SANDBOXER_DB_USER" password="$SANDBOXER_DB_PASSWORD"
   [[ "$DB" =~ ^[a-zA-Z0-9_-]{1,64}$ && "$user" =~ ^[a-zA-Z0-9_-]{1,32}$ &&
-     "${user,,}" != root ]] || { warn "invalid prepared database or app account"; return 1; }
+     "${user,,}" != root && "${user,,}" != seed_loader ]] || { warn "invalid prepared database or app account (seed_loader is reserved)"; return 1; }
   password=${password//\'/\'\'}
   # Pass SQL through stdin and use explicit quoting rules so the app password
   # is neither a process argument nor part of an error message.

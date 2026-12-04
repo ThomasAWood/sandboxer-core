@@ -59,7 +59,8 @@ done
 "${client[@]}" -uroot -e "CREATE DATABASE \`$database\` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
   CREATE USER 'seed_loader'@'localhost'; GRANT ALL ON \`${database//_/\\_}\`.* TO 'seed_loader'@'localhost';" >/dev/null
 # A schema-scoped loader keeps the build input out of MySQL accounts and global
-# settings. Its DEFINER must not be used by views or routines in the artifact.
+# settings. Stored objects use it as their default DEFINER, so deleting it would
+# leave successful-looking artifacts whose views and routines fail at runtime.
 seed_input() {
   if [[ "$mode" == local-dump ]]; then
     case "$sql" in
@@ -79,7 +80,17 @@ if [[ "$mode" == local-dump ]]; then
   import_options=(--default-character-set=utf8mb4 --init-command='SET FOREIGN_KEY_CHECKS=0, UNIQUE_CHECKS=0')
 fi
 seed_input | "${client[@]}" -useed_loader "${import_options[@]}" "$database" >/dev/null 2>&1 || baseline_error "schema-scoped SQL import failed"
-"${client[@]}" -uroot -e "DROP USER 'seed_loader'@'localhost';" >/dev/null
+foreign_definers=$("${client[@]}" -uroot --skip-column-names -e "
+  SELECT COUNT(*) FROM (
+    SELECT DEFINER FROM information_schema.VIEWS WHERE TABLE_SCHEMA='$database'
+    UNION ALL SELECT DEFINER FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$database'
+    UNION ALL SELECT DEFINER FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA='$database'
+    UNION ALL SELECT DEFINER FROM information_schema.EVENTS WHERE EVENT_SCHEMA='$database'
+  ) AS objects WHERE DEFINER <> 'seed_loader@localhost';")
+[[ "$foreign_definers" == 0 ]] || baseline_error "stored objects require the schema-scoped seed_loader definer"
+# Locked accounts still supply stored-object privileges, but cannot authenticate.
+# Clear any password the input set for its own loader; no usable login is saved.
+"${client[@]}" -uroot -e "ALTER USER 'seed_loader'@'localhost' IDENTIFIED BY '' ACCOUNT LOCK;" >/dev/null
 mysqladmin --no-defaults --no-login-paths --skip-password --protocol=socket --socket="$socket" -uroot shutdown
 wait "$pid" || baseline_error "MySQL shutdown failed"
 pid=

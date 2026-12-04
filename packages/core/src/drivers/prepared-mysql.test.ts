@@ -1,5 +1,6 @@
 // Covers plan validation, physical seed selection, and the opt-in, isolated
-// MySQL integration fixture exercising fresh and existing volumes.
+// MySQL integration fixture exercising fresh/existing volumes and executable
+// stored objects with a locked schema-scoped definer, including old-key rejection.
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -45,6 +46,7 @@ it.skipIf(!image)("boots isolated copies of a verified prepared MySQL baseline",
     "-v", `${container}scripts:/opt/sandboxer/scripts:ro`, "-v", `${container}tests/mysql-baseline.sh:/test.sh:ro`,
     "--entrypoint", "bash", image!, "/test.sh"]);
   expect(stdout).toContain("Verified two private MySQL servers");
+  expect(stdout).toContain("Verified stored views, routines, triggers and events after clone/restart");
 }, 180_000);
 
 it.skipIf(!image)("caches local logical seeds without sharing runtime state", async () => {
@@ -53,4 +55,5 @@ it.skipIf(!image)("caches local logical seeds without sharing runtime state", as
     "-v", `${container}scripts:/opt/sandboxer/scripts:ro`, "-v", `${container}tests/mysql-local-baseline.sh:/test.sh:ro`,
     "--entrypoint", "bash", image!, "/test.sh"]);
   expect(stdout).toContain("Verified local cache miss/hit, changed-seed invalidation, private data/credentials/identity");
+  expect(stdout).toContain("Verified local default-definer views, obsolete local keys and visible foreign-definer restore fallback");
 }, 180_000);

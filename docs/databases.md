@@ -223,7 +223,11 @@ across restarts and image updates.
 Run the builder in the same Linux MySQL project image that will run the sandbox. Supply reviewed
 synthetic SQL for one schema. Include the schema, reference data and fixture rows in that input.
 The loader has privileges for that schema only, so omit global administration statements and
-explicit object definers. Keep application passwords and exports from live databases out of the
+foreign object definers. Views, routines, triggers and events keep their default definer,
+`seed_loader@localhost`, as a schema-scoped account locked against login. The name
+`seed_loader` is reserved and cannot be the runtime app user. Foreign or dangling definers
+are rejected before the artifact is published; the builder does not rewrite or drop objects.
+Keep application passwords and exports from live databases out of the
 artifact. Concurrent builds for a key share a lock. Preparation starts an isolated Unix-socket
 server, imports the SQL, shuts MySQL down cleanly, and removes server identity and key files.
 
@@ -239,6 +243,10 @@ command still runs on the private copy. To calculate the same key before buildin
 MySQL version and machine architecture. The format number versions the preparation recipe and
 must change whenever its MySQL initialization or shutdown settings change. A different version
 or architecture needs its own build.
+
+Recipe format 3 replaces the original synthetic format, which removed the definer account.
+Rebuild old artifacts and update their configured keys. Old keys are refused on fresh clones;
+existing sandbox volumes retain their data and need a deliberate recreation to adopt the new seed.
 
 Bake `/opt/sandboxer/mysql-baselines/<key>/` into the image, or mount the prepared parent directory
 read-only at that path. On an empty volume the container copies the files to a private sibling
@@ -272,8 +280,13 @@ Cache keys include the compressed dump bytes, database name, MySQL version,
 architecture and preparation recipe. Preparation is locked per key and published
 atomically. The source dump remains read-only; no running database directory or
 application credentials are cached. `.sql`, `.sql.gz` and `.sql.zst` are supported.
-The schema-scoped importer rejects global administration statements and unsupported
-definers; an unavailable or invalid cache falls back to the ordinary SQL restore
+Recipe format 4 invalidates the original local format 2 artifacts, which removed
+the definer account. Old keys are rejected even when cloned directly; the first
+new sandbox prepares a replacement. Existing sandbox volumes retain their data.
+Default-definer views and stored programs keep the same locked, schema-scoped
+`seed_loader` account described above; that name cannot be used by runtime app users.
+The schema-scoped importer rejects global administration statements and foreign
+definers without rewriting or dropping objects; an unavailable or invalid cache falls back to the ordinary SQL restore
 with a visible warning. The cache can contain private source data, just like the
 configured dump: it stays in a local Docker volume and must not be baked into a
 published image. Normal sandbox teardown preserves this reusable volume.
