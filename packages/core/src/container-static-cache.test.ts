@@ -106,3 +106,39 @@ it("scopes declared inputs, including shared libraries, while Git metadata remai
   await git("commit", "--allow-empty", "-qm", "revision only");
   expect((await f.build()).stdout).toContain("cache miss");
 }, 15000);
+
+it("hashes another frontend's generated output when declared as a consumer input", async ({ onTestFinished }) => {
+  const f = await setup();
+  onTestFinished(() => rm(f.root, { recursive: true, force: true }));
+  await mkdir(join(f.work, "producer/dist"), { recursive: true });
+  const source = join(f.work, "producer/dist/input.txt");
+  await writeFile(source, "asset-one");
+  await writeFile(f.plan, JSON.stringify({ services: [
+    { ...f.service, cache_inputs: ["app", "producer/dist"], build: 'mkdir -p dist; cat ../producer/dist/input.txt > dist/index.html' },
+    { kind: "static", label: "producer", package: "producer", root: ".", out: "dist", build: "generate" },
+  ] }));
+  await f.build();
+  expect((await f.build()).stdout).toContain("reused app");
+  await writeFile(source, "asset-two");
+  expect((await f.build()).stdout).toContain("cache miss");
+  expect(await readFile(join(f.www, "app/index.html"), "utf8")).toBe("asset-two");
+});
+
+it("invalidates Git-derived output when tags change without moving HEAD", async ({ onTestFinished }) => {
+  const f = await setup();
+  onTestFinished(() => rm(f.root, { recursive: true, force: true }));
+  await exec("git", ["init", "-q", f.work]);
+  const git = (...args: string[]) => exec("git", ["-C", f.work, "-c", "user.name=Test", "-c", "user.email=test@example.test", ...args]);
+  await git("add", ".");
+  await git("commit", "-qm", "initial");
+  await git("tag", "v1");
+  await writeFile(f.plan, JSON.stringify({ services: [{ ...f.service,
+    build: "mkdir -p dist; git describe --tags --abbrev=0 > dist/index.html",
+  }] }));
+  await f.build();
+  expect((await f.build()).stdout).toContain("reused app");
+  await git("tag", "-d", "v1");
+  await git("tag", "v2");
+  expect((await f.build()).stdout).toContain("cache miss");
+  expect(await readFile(join(f.www, "app/index.html"), "utf8")).toBe("v2\n");
+});

@@ -751,11 +751,21 @@ export async function reload(project: string, slug: string, options: ReloadOptio
   if (apps.length === 0) throw new SandboxError(`nothing to build for "${options.target ?? "all"}"`);
   // A database and Go backend may be ready before npm finishes preparing the
   // workspace. Wait once for the whole reload, before building or restarting.
-  const deps = await docker.exec(container, [`${SCRIPTS_DIR}/wait-deps.sh`]);
-  output += deps.stdout + deps.stderr;
-  if (deps.code !== 0) {
-    return { kind: "frontend", built, failed: apps.map(app => app.label), output };
+  const waitScript = `${SCRIPTS_DIR}/wait-deps.sh`;
+  if ((await docker.exec(container, ["test", "-x", waitScript])).code === 0) {
+    const deps = await docker.exec(container, [waitScript]);
+    output += deps.stdout + deps.stderr;
+    if (deps.code !== 0) {
+      return { kind: "frontend", built, failed: apps.map(app => app.label), output };
+    }
   }
+  const reloadScript = `${SCRIPTS_DIR}/reload-static.sh`;
+  const staticReloadAvailable = apps.some(app => app.kind === "static") &&
+    (await docker.exec(container, ["test", "-x", reloadScript])).code === 0;
+  // The boot plan is mounted read-only and may predate edits to sandboxer.yaml.
+  // Send current definitions as data over stdin; the container overlays them on
+  // runtime locations from the boot plan in a private, temporary build plan.
+  const currentPlan = planFor(config);
   for (const app of apps) {
     if (app.kind === "server") {
       log(`${app.label} is a long-running server, so it is restarted rather than built`);
@@ -764,17 +774,36 @@ export async function reload(project: string, slug: string, options: ReloadOptio
       built.push(app.label);
       continue;
     }
-    const build = frontendBuild(config, app);
     log(`Building ${app.label} (types are not checked here; CI does that)`);
-    // `WITH_ENV` for the same reason as the backend build above, and it bites
-    // harder here: a front-end bakes its configuration into the bundle, so a
-    // build without the project's environment produces an app that loads and
-    // then talks to nothing.
-    const result = await docker.exec(
-      container,
-      [WITH_ENV, "sh", "-lc", `${build.command} && mkdir -p ${build.served} && cp -a ${build.output}/. ${build.served}/`],
-      { workdir: build.workdir },
-    );
+    if (!staticReloadAvailable && app.cache) {
+      const message = `${app.label}: this image cannot run cached frontend reloads; rebuild the sandbox image and recreate the container to enable caching`;
+      log(message);
+      output += `${message}\n`;
+      failed.push(app.label);
+      continue;
+    }
+    let result;
+    // Retain the existing placeholder validation/substitution for both paths.
+    const build = frontendBuild(config, app);
+    if (staticReloadAvailable) {
+      const buildRequest = JSON.stringify({
+        services: currentPlan.services.map(service => service.kind === "static" && service.label === app.label
+          ? { ...service, build: build.command }
+          : service),
+        env: currentPlan.env,
+      });
+      result = await docker.raw(["exec", "-i", container, reloadScript, app.label], { input: buildRequest });
+    } else {
+      // Keep existing uncached containers usable after a host-only upgrade.
+      // Their image has no refreshed-plan protocol; preserve its existing
+      // environment handling and make the limited compatibility path explicit.
+      log(`${app.label}: using legacy uncached reload; recreate the container for the current build helper`);
+      result = await docker.exec(
+        container,
+        [WITH_ENV, "sh", "-lc", `${build.command} && mkdir -p ${build.served} && cp -a ${build.output}/. ${build.served}/`],
+        { workdir: build.workdir },
+      );
+    }
     output += result.stdout + result.stderr;
     if (result.code === 0) {
       built.push(app.label);

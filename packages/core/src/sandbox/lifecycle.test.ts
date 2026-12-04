@@ -69,8 +69,8 @@ function fakeDocker(options: FakeOptions = {}) {
   const rows = options.rows ?? [];
 
   const docker: Docker = {
-    raw: async (args) => {
-      record("raw", args);
+    raw: async (args, rawOptions) => {
+      record("raw", args, rawOptions);
       return { code: 0, stdout: "", stderr: "" };
     },
     ok: async (args) => {
@@ -833,7 +833,7 @@ describe("reload", () => {
     expect(result.failed).toEqual(["app", "cms"]);
     expect(result.output).toContain("dependency initialization is still pending");
     const commands = argsOf("exec").map(args => (args[1] as string[]).join(" "));
-    expect(commands.filter(command => command.includes("/wait-deps.sh"))).toHaveLength(1);
+    expect(commands.filter(command => command.startsWith("/opt/sandboxer/scripts/wait-deps.sh"))).toHaveLength(1);
     expect(commands.some(command => /sandboxer-restart|with-env/.test(command))).toBe(false);
   });
 
@@ -841,6 +841,48 @@ describe("reload", () => {
     const { docker } = running();
     const result = await reload("acme", "tkt-1", { kind: "frontend", target: "www", docker, config: configOf() });
     expect(result.built).toEqual(["www"]);
+  });
+
+  it("passes the current rendered static build and environment over stdin to the shared runtime path", async () => {
+    const { docker, argsOf } = running();
+    const result = await reload("acme", "tkt-1", {
+      kind: "frontend", target: "app", docker,
+      config: configOf({ env: { GREETING: 'literal "quoted" $value' }, frontends: {
+        apps: [{ label: "app", package: "web", out: "public", cache: true, build: "build {name} --output {out}" }],
+      } }),
+    });
+    expect(result.built).toEqual(["app"]);
+    const calls = argsOf("raw");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.[0]).toEqual(["exec", "-i", "sandboxer-acme-tkt-1", "/opt/sandboxer/scripts/reload-static.sh", "app"]);
+    const input = JSON.parse((calls[0]?.[1] as { input: string }).input);
+    expect(input.services.find((service: { label?: string }) => service.label === "app")).toMatchObject({ label: "app", cache: true, build: "build web --output public" });
+    expect(input.env).toEqual({ GREETING: 'literal "quoted" $value' });
+  });
+
+  it("keeps uncached reloads usable on old images without new readiness/build helpers", async () => {
+    const { docker, argsOf } = fakeDocker({
+      rows: [row(labelsOf("tkt-1"), "sandboxer-acme-tkt-1")], running: true,
+      exec: cmd => ({ code: cmd[0] === "test" ? 1 : 0 }),
+    });
+    const result = await reload("acme", "tkt-1", { kind: "frontend", target: "app", docker, config: configOf() });
+    expect(result.built).toEqual(["app"]);
+    expect(argsOf("exec").some(args => (args[1] as string[])[0]?.endsWith("/with-env"))).toBe(true);
+    expect(argsOf("raw")).toHaveLength(0);
+  });
+
+  it("reports unsupported cached reloads on old images instead of silently bypassing the cache", async () => {
+    const { docker, argsOf } = fakeDocker({
+      rows: [row(labelsOf("tkt-1"), "sandboxer-acme-tkt-1")], running: true,
+      exec: cmd => ({ code: cmd[0] === "test" ? 1 : 0 }),
+    });
+    const result = await reload("acme", "tkt-1", { kind: "frontend", target: "app", docker,
+      config: configOf({ frontends: { apps: [{ label: "app", package: "web", out: "dist", build: "build", cache: true }] } }),
+    });
+    expect(result.failed).toEqual(["app"]);
+    expect(result.output).toContain("rebuild the sandbox image and recreate");
+    expect(argsOf("raw")).toHaveLength(0);
+    expect(argsOf("exec").some(args => (args[1] as string[])[0]?.endsWith("/with-env"))).toBe(false);
   });
 
   // `built` refreshes what this sandbox actually serves, and never starts a

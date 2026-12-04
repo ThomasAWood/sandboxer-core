@@ -292,11 +292,24 @@ The served result remains the production bundle; this does not start a dev serve
 
 The shared Docker volume `sandboxer-static-cache` stores artifacts by content hash.
 The key includes source file contents (including untracked files and `.env`), Git
-revision and branch, the frontend build definition, Node version/architecture and the
-build environment. Declared static output directories, Git internals and managed
+revision, branch and refs (including tags), the frontend build definition, Node version/architecture and the
+build environment. The current frontend's output directory, Git internals and managed
 `node_modules` trees are excluded from the source scan. Dependency lockfiles and the
 managed install markers identify dependencies; after manually modifying installed
 packages, bypass the cache with `SANDBOXER_FORCE_BUILD=true` inside the container.
+Another frontend's generated output is hashed when it falls inside the declared source
+scope, including an explicit input such as `producer/dist`.
+
+Normal CLI and API reloads use the same cache helper. They send the current build definitions
+and environment mapping over stdin into a private temporary plan. This prevents an old boot
+plan from selecting an obsolete command or environment after a config edit. The mounted boot
+plan and its database/dependency locations remain unchanged; the temporary plan is removed
+after the build. Dependency layout changes still require recreating the container.
+
+Older images without the reload protocol can still rebuild uncached apps using the legacy
+path. Cached reloads on those images fail with an instruction to rebuild the image and recreate
+the container. Enabling caching on an existing container also requires recreating it to obtain
+the shared cache-volume mount.
 
 Cache hits verify artifact checksums before publishing. Failed builds are never
 published or cached, and a build whose source changes while it runs is not cached.

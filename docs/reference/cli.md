@@ -291,8 +291,10 @@ none of them is an error naming the three.
 A front-end reload waits up to five minutes for this boot's Node dependency setup, including
 workspace package copies and executable links. A timeout leaves the install running. Check the
 container's `deps-init` logs and retry. If setup finishes with an install error, the build still
-runs and reports its own result. Projects without a dependency root can build immediately. Rebuild
-the sandbox image and recreate sandboxes created with an older image to pick up the wait helper.
+runs and reports its own result. Projects without a dependency root can build immediately. Older
+images without the helper retain legacy uncached reload behavior. Rebuild the image and recreate
+the container to obtain readiness waiting and the cached-build protocol; a requested cached reload
+on an unsupported image fails explicitly.
 
 </details>
 

@@ -45,12 +45,17 @@ function key(label) {
   const plan = JSON.parse(fs.readFileSync(process.env.SANDBOXER_PLAN || '/sandboxer/plan.json', 'utf8'));
   const record = plan.services.find(s => s.kind === 'static' && s.label === label);
   if (!record?.cache) throw new Error('not enabled');
-  const excluded = new Set(plan.services.filter(s => s.kind === 'static').map(s => path.resolve(workspace, s.root || '.', s.package || '.', s.out || 'dist')));
+  // Another frontend's generated artifacts may be inputs to this build. Only
+  // exclude our own output; an explicitly declared producer/dist must be read.
+  const excluded = new Set([path.resolve(workspace, record.root || '.', record.package || '.', record.out || 'dist')]);
   const cacheDir = path.resolve(process.env.SANDBOXER_STATIC_CACHE || '/var/cache/sandboxer/static-builds');
   excluded.add(cacheDir);
   // Hash source bytes, including untracked/ignored files such as .env, instead
   // of trusting timestamps, a branch name or a clean Git index.
   const hash = createHash('sha256').update('static-cache-v1\0').update(JSON.stringify(record));
+  // Reload uses a private per-call plan file. Its contents affect the build,
+  // while its random filename must not prevent equivalent reloads from hitting.
+  hash.update(JSON.stringify(plan));
   hash.update(fs.readFileSync(fileURLToPath(import.meta.url)));
   for (const input of [...(record.cache_inputs || ['.'])].sort()) {
     const resolved = path.resolve(workspace, input);
@@ -59,7 +64,7 @@ function key(label) {
   }
   hash.update(JSON.stringify({ versions: process.versions, arch: process.arch, platform: process.platform }));
   for (const [name, value] of Object.entries(process.env).sort(([a], [b]) => a.localeCompare(b))) {
-    if (['_', 'PWD', 'OLDPWD', 'SHLVL', 'SANDBOXER_FORCE_BUILD', 'SANDBOXER_STATIC_CACHE'].includes(name)) continue;
+    if (['_', 'PWD', 'OLDPWD', 'SHLVL', 'SANDBOXER_FORCE_BUILD', 'SANDBOXER_STATIC_CACHE', 'SANDBOXER_PLAN'].includes(name)) continue;
     hash.update(name + '\0' + value + '\0');
   }
   // Installed dependencies are managed by deps-init using the checked-in
@@ -75,7 +80,8 @@ function key(label) {
   if (record.cache_git !== false && fs.existsSync(path.join(workspace, '.git'))) {
     // Builds can embed Git revision/branch. Do not reuse when Git metadata is
     // inaccessible in the container: the safe fallback is a normal build.
-    for (const args of [['rev-parse', 'HEAD'], ['rev-parse', '--abbrev-ref', 'HEAD']]) {
+    for (const args of [['rev-parse', 'HEAD'], ['rev-parse', '--abbrev-ref', 'HEAD'],
+      ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(symref)']]) {
       hash.update(execFileSync('git', ['-C', workspace, ...args], { stdio: ['ignore', 'pipe', 'ignore'] }));
     }
   }

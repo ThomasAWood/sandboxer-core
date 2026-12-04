@@ -1269,12 +1269,23 @@ app that has not been built yet answers with a page saying which command to run.
 allows reuse of verified production output in `/var/cache/sandboxer/static-builds`, backed by
 `sandboxer-static-cache`. The served directory stays in the sandbox's private `www` volume.
 The key binds source file contents (including untracked files), the build definition and
-environment, managed dependency identity, Node version and architecture, and Git branch/revision.
-Only artifact hashes are stored as metadata; environment values are not logged. Declared output
-directories, Git internals and managed dependency trees are excluded from source hashing.
+environment, managed dependency identity, Node version and architecture, and Git HEAD/branch/refs
+(including tags).
+Only artifact hashes are stored as metadata; environment values are not logged. The current
+frontend's output directory, Git internals and managed dependency trees are excluded from source
+hashing. Other frontends' outputs remain inputs when included in the declared source scope.
+
+CLI and API static reloads enter the same container build helper as direct builds. Each reload
+sends the current service definitions and environment mapping over stdin; a private temporary plan
+overlays those fields on the boot plan without rewriting it. Runtime database and dependency
+locations remain the boot plan's. Cache keys include plan contents, never the temporary filename.
+An older image without this reload protocol may use the legacy path for uncached apps. A requested
+cached build instead fails with an explicit image-upgrade instruction; it must never claim cache
+support while silently rebuilding. Missing readiness helpers on legacy images do not block the
+legacy path.
 
 `cache_inputs` optionally names complete input files/directories relative to the workspace;
-without it the whole checkout is hashed. `cache_git: false` excludes Git branch/revision only
+without it the whole checkout is hashed. `cache_git: false` excludes Git HEAD/branch/refs only
 when the project asserts that its build does not use them. Both fields support frontend defaults.
 A narrower scope is the project's assertion about all of its inputs, not an inferred dependency
 graph. Dynamic builds or builds with undeclared external inputs must leave caching off. Manual
